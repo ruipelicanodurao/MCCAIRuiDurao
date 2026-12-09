@@ -1,0 +1,1 @@
+Para colocar os ficheiros mais actualizados no tablet, assegurar que tanto o computador como o tablet estão na mesma rede, executar no termux do tablet o comando: whoami para saber o nome do tablet na rede, depois correr o ifconfig para saber o ip do tablet para ligar por ssh: 
