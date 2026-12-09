@@ -1,4 +1,4 @@
-\documentclass[11pt,a4paper]{article}
+\documentclass[10pt,a4paper]{article}
 
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
@@ -15,8 +15,8 @@
 \usepackage{setspace}
 \usepackage{caption}
 
-\geometry{margin=2.4cm}
-\setstretch{1.12}
+\geometry{margin=1.9cm}
+\setstretch{1.0}
 \graphicspath{{Outputs/}}
 \hypersetup{
     colorlinks=true,
@@ -25,7 +25,7 @@
     citecolor=blue
 }
 \setlist{itemsep=2pt,topsep=4pt}
-\setlength{\parskip}{5pt}
+\setlength{\parskip}{3pt}
 \setlength{\parindent}{0pt}
 
 \title{\textbf{Music Analysis with Supervised and Unsupervised Learning}\\
@@ -36,255 +36,300 @@
 \begin{document}
 \maketitle
 \begin{abstract}
-This project investigates whether Spotify-derived audio features can classify tracks into music genres and whether unsupervised learning can identify coherent acoustic groups without using genre labels as inputs. The supervised experiment uses 15 preselected genres and compares Logistic Regression, Decision Tree, and Linear Support Vector Classification on a stratified 80/20 split. On the saved test results, Logistic Regression obtains the highest macro F1-score (0.4949), with accuracy 0.5145. The unsupervised notebook selects three K-Means clusters from a saved silhouette result of 0.2124 and reports low agreement with genre labels (ARI 0.0049, NMI 0.0927). However, an audit found that these saved clustering outputs still describe 114,000 rows, whereas the current preprocessing removes 10,997 exact duplicate rows and leaves 103,003. The saved K-Means sweep also ends in a \texttt{KeyboardInterrupt}. Accordingly, clustering results in this report are explicitly treated as provisional, not as verified results for the current deduplicated data. A clean notebook execution is necessary before submission.
+We investigate whether Spotify audio features can classify music genres and whether unsupervised learning finds acoustic groups without using genre labels. After removing 33,038 duplicate records (10,997 exact and 22,041 repeated artist--title pairs) from the 114,000-track file, 15 pre-selected genres (11,747 tracks) are classified with Logistic Regression, a Decision Tree and a Linear SVC on a stratified 80/20 split. Logistic Regression is best (macro F1 0.4998, accuracy 0.5285), followed by Linear SVC (0.4494) and the Decision Tree (0.2947); performance ranges from F1 0.92 (grindcore) to 0.22 (turkish). PCA on all 80,962 tracks explains only 32.5\% of the variance and shows heavily overlapping genres. K-Means selects $k=3$ (sampled silhouette 0.211), giving unbalanced clusters (9.0/23.5/67.5\%) whose main separation is driven by the binary \texttt{explicit} flag; agreement with the 114 genres is very low (ARI 0.006, NMI 0.102). We conclude that audio features carry real but incomplete genre information: acoustic similarity is not genre identity.
 \end{abstract}
 
-\tableofcontents
-\newpage
 
 \section{Introduction}
-Music genres are useful labels, but they do not necessarily correspond to sharply separated acoustic categories. The same genre can include distinct arrangements and production styles, while different genres can share tempo, energy, timbre-related descriptors, and other measurable properties. This project examines the question: \emph{Can acoustic features clearly separate music genres, or do different genres show significant overlap in feature space?}
-
-The work follows the supplied project specification and has two components. First, supervised classifiers predict a track's \texttt{track\_genre} from audio features. Second, Principal Component Analysis (PCA) and K-Means are used to explore acoustic structure without including genre labels as model inputs. Genre labels are considered only after clustering, for interpretation and external evaluation.
+Genres are convenient labels, but they are not necessarily sharply separated acoustic categories: one genre can contain several styles, and different genres can share tempo, energy or acousticness. The central question is: \emph{can acoustic features clearly separate music genres, or do genres overlap significantly in feature space?} The work has two parts: (1) supervised classification of 15 genres from 14 audio features, and (2) PCA and K-Means without genre labels, using the labels only afterwards to interpret and externally evaluate the clusters. All steps are implemented in Python (pandas, NumPy, scikit-learn, Matplotlib, Seaborn) in \texttt{main.ipynb}, which writes every figure used here to \texttt{Outputs/}.
 
 \section{Research Questions}
 \begin{enumerate}
-    \item How well can the selected audio features classify 15 selected genres?
-    \item Which of the three required classifiers obtains the strongest macro F1-score, and how consistent is its performance across genres?
-    \item Do the audio features form visible, interpretable clusters without genre labels?
-    \item Do the resulting acoustic clusters align with the dataset's genre labels?
+    \item Can the acoustic features classify 15 selected genres, and which of the three classifiers has the best macro F1-score?
+    \item Which genres are easier to classify, and which are confused with each other?
+    \item Do the features form visible, interpretable clusters without genre labels, and which $k$ is appropriate?
+    \item Do the clusters correspond to the declared genres? Are acoustic features sufficient to define a genre?
 \end{enumerate}
+The twelve questions of the brief are answered explicitly in Section~\ref{sec:answers}.
 
-\section{Dataset and Preparation}
-\subsection{Source and structure}
-The notebook loads the local file \texttt{spotify.csv}, a modified copy of the Spotify Tracks Dataset available from Kaggle:
-\url{https://www.kaggle.com/datasets/maharshipandya/-spotify-tracks-dataset}.
-The dataset contains 114,000 rows before exact duplicate removal and 15 columns, including 14 candidate input features and \texttt{track\_genre}. Artist and track-title columns are not present, so duplicate artist-title combinations cannot be evaluated. The local copy's exact provenance and checksum are not recorded; results are therefore tied to the supplied local file rather than guaranteed to a particular upstream revision.
+\section{Dataset Description}
+The data are a modified copy of the Spotify Tracks Dataset (Kaggle, \url{https://www.kaggle.com/datasets/maharshipandya/-spotify-tracks-dataset}): 114,000 tracks, 114 genres, and 14 candidate features (\texttt{duration\_ms}, \texttt{explicit}, \texttt{danceability}, \texttt{energy}, \texttt{key}, \texttt{loudness}, \texttt{mode}, \texttt{speechiness}, \texttt{acousticness}, \texttt{instrumentalness}, \texttt{liveness}, \texttt{valence}, \texttt{tempo}, \texttt{time\_signature}) plus \texttt{track\_genre}. The course file \texttt{spotify.csv} has no artist or title columns; the Kaggle original \texttt{original.csv} does, and is row-aligned with it (the notebook asserts that duration and genre match on all 114,000 rows). It is used \emph{only} to recover \texttt{artists}, \texttt{track\_name} and \texttt{track\_id} for the duplicate analysis. The file has no missing feature values (only one track lacks artist and title).
 
-\subsection{Duplicate records and missing values}
-The current notebook applies \texttt{df.drop\_duplicates().copy()} before the modeling sections. Direct inspection of the current CSV found 10,997 exact duplicate rows; after removal, 103,003 rows remain. Exact-row deduplication is appropriate because it removes repeated records without assuming that same-title tracks are duplicates. As artist and title fields are unavailable, near-duplicate tracks cannot be identified.
-
-The notebook checks missing values across the 14 supervised input features after genre filtering and reports zero missing values in every feature. The full current CSV also has no missing values. The specified preprocessing requirement to inspect possible outliers is not yet demonstrated: the notebook does not document a rule for identifying or treating outliers. This is a remaining data-preparation gap. In particular, duration, tempo, and other numeric measurements should be inspected with descriptive ranges or plots; observations should not be removed solely because they are extreme.
-
-\subsection{Genre selection and class balance}
-The supervised task uses a fixed set of 15 genres: afrobeat, alt-rock, british, chicago-house, dubstep, grindcore, guitar, hardstyle, j-dance, pagode, piano, pop-film, psych-rock, sad, and turkish. The notebook defines several possible fixed genre groups; the active group is the first 15-genre list. This is a rule-based selection rather than selection by test performance, and it is within the required range. The report should preserve the stated group-selection rule and avoid claiming that these genres were chosen because they yielded better model scores.
+\section{Data Preparation}
+\subsection{Duplicate records}
+\textbf{Identification.} Exact duplicates are rows identical in all 15 original columns; repeated recordings are rows sharing the same artist and title. \textbf{Results.} 10,997 exact duplicates (114,000$\to$103,003 rows). Of the remaining rows, 14,751 artist--title combinations occur more than once, giving 22,041 extra copies; 13,373 of these pairs are listed under more than one genre, and 19,025 \texttt{track\_id}s are repeated (e.g. ``Layla'' by Derek \& The Dominos appears 16 times). \textbf{Decision.} Both kinds were \emph{removed}, keeping one random record per artist--title pair (fixed seed; the file is sorted by genre, so ``keep first'' would favour early-alphabet genres), leaving 80,962 tracks (Table~\ref{tab:dedup}). \textbf{Effect.} Without removal the same recording could be in both the training and test sets and inflate the supervised scores, and would be over-weighted in clustering. The cost is that a recording tagged with several genres keeps only one label, so some genres lose more tracks than others and the selected classes become less balanced (before the artist--title step they ranged only from 836 to 997 tracks).
 
 \begin{table}[H]
-\centering
-\caption{Selected-class sizes after exact duplicate removal}
-\label{tab:class-counts}
-\small
-\begin{tabular}{lr|lr}
-\toprule
-Genre & Tracks & Genre & Tracks\\
-\midrule
-afrobeat & 987 & alt-rock & 836\\
-british & 948 & chicago-house & 981\\
-dubstep & 952 & grindcore & 997\\
-guitar & 985 & hardstyle & 980\\
-j-dance & 981 & pagode & 962\\
-piano & 930 & pop-film & 956\\
-psych-rock & 907 & sad & 970\\
-turkish & 981 & \textbf{Total} & \textbf{14,353}\\
-\bottomrule
-\end{tabular}
-\end{table}
-
-The smallest class is alt-rock (836 tracks) and the largest is grindcore (997), a difference of 161 examples. Their proportions are approximately 5.82\% and 6.95\%, respectively. This is a modest imbalance rather than a severe one. The notebook therefore sets \texttt{class\_weight=None}; it also uses stratification and macro F1 as the primary model-selection metric. Accuracy remains informative, but macro F1 prevents the somewhat larger classes from dominating the headline comparison.
-
-\subsection{Feature representation}
-The supervised models use the 14 features listed in the assignment: duration, explicitness, danceability, energy, key, loudness, mode, speechiness, acousticness, instrumentalness, liveness, valence, tempo, and time signature. Textual Portuguese or English Boolean values in \texttt{explicit} are mapped to 1/0. \texttt{mode} is retained as a binary indicator (0 minor, 1 major). The values of \texttt{key} are pitch-class codes, not a linear scale; \texttt{time\_signature} is discrete. Treating either as continuous imposes artificial distances, so one-hot encoding is a reasonable alternative.
-
-The notebook contains code to compare numeric and one-hot representations of \texttt{key} and \texttt{time\_signature}, with the same train/test split. However, the comparison cell has no saved output. The report cannot claim that either alternative improves performance until that cell is run and its results are recorded. The current model results use the numeric baseline representation.
-
-\section{Supervised Learning}
-\subsection{Protocol and models}
-The selected data are split into training and test subsets using \texttt{test\_size=0.20}, \texttt{stratify=y}, and \texttt{random\_state=42}. The resulting test set contains 2,871 examples. Logistic Regression and Linear SVC use StandardScaler in pipelines; the Decision Tree does not require feature scaling. Fitting the scaler within each pipeline prevents test-set information from entering the scaling step. The three specified classifiers use the same split and test set.
-
-\subsection{Test-set results}
-Table~\ref{tab:models} reproduces the saved test metrics in the notebook. Macro F1 is the principal comparison because it is the unweighted average of the F1-score for each of the 15 genres. It combines precision and recall for every class, so a model is penalized when it predicts a genre too often (false positives) or fails to recognize its tracks (false negatives).
-
-\begin{table}[H]
-\centering
-\caption{Saved supervised test metrics}
-\label{tab:models}
-\small
-\begin{tabular}{lrrrrrr}
-\toprule
-Model & Accuracy & Balanced acc. & Macro precision & Macro recall & Macro F1 & Weighted F1\\
-\midrule
-Logistic Regression & 0.5145 & 0.5105 & 0.4907 & 0.5105 & \textbf{0.4949} & 0.4984\\
-Linear SVC & 0.4855 & 0.4805 & 0.4427 & 0.4805 & 0.4352 & 0.4388\\
-Decision Tree & 0.3692 & 0.3636 & 0.4308 & 0.3636 & 0.3297 & 0.3343\\
-\bottomrule
-\end{tabular}
-\end{table}
-
-Logistic Regression has the highest macro F1-score (0.4949), 0.0597 above Linear SVC and 0.1652 above the Decision Tree. Its test accuracy is 0.5145. These results indicate useful but incomplete predictability: the best model is correct for roughly half of test tracks, leaving substantial genre overlap or unexplained variation. The difference is descriptive; no confidence intervals or repeated-split significance analysis were conducted, so it should not be described as statistically significant.
-
-\subsection{Training--test comparison}
-\begin{table}[H]
-\centering
-\caption{Saved training and test performance}
-\label{tab:train-test}
-\small
-\begin{tabular}{lrrrrrr}
-\toprule
-Model & Train acc. & Test acc. & Test--train & Train macro F1 & Test macro F1 & Test--train\\
-\midrule
-Logistic Regression & 0.5056 & 0.5145 & +0.0089 & 0.4867 & 0.4949 & +0.0082\\
-Linear SVC & 0.4911 & 0.4855 & -0.0056 & 0.4443 & 0.4352 & -0.0090\\
-Decision Tree & 0.3782 & 0.3692 & -0.0090 & 0.3383 & 0.3297 & -0.0085\\
-\bottomrule
-\end{tabular}
-\end{table}
-
-The small train--test gaps do not suggest pronounced overfitting in these saved aggregate results. Logistic Regression's test metrics are slightly higher than its training metrics; this can occur because of sampling variation and does not imply a generalization advantage. The Decision Tree is weakest on both sets. Class-level F1 outputs identify difficult categories, but their detailed values should be regenerated alongside the final clean execution so the report and notebook outputs are guaranteed to correspond to the same data state.
-
-\subsection{Genre-level interpretation}
-The saved classification reports show uneven performance across genres. Grindcore and chicago-house have high F1-scores for Logistic Regression (0.8814 and 0.8075); alt-rock and british are much harder (0.3304 and 0.1323). The saved Linear SVC results similarly give strong F1 for grindcore (0.8533) and chicago-house (0.7351), but very low scores for british (0.0201) and turkish (0.0708). This variation supports the use of macro rather than accuracy alone. It also suggests that the selected descriptors capture some genre-associated patterns more distinctly than others, while several genres overlap in the chosen feature representation. Acoustic explanations should remain hypotheses unless supported by feature-level analyses.
-
-Confusion matrices for all three models are included in the notebook's saved output directory. The report should identify the most frequent directional confusions from the regenerated matrices; no specific pair is asserted here because the current report audit did not establish that the saved matrices are synchronized with the deduplicated execution.
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.82\textwidth]{ConfusionMatrixLogisticRegresssion.png}
-\caption{Saved Logistic Regression confusion matrix. Confirm against a clean execution before final submission.}
-\end{figure}
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.82\textwidth]{ConfusionMatrixLinearSVC.png}
-\caption{Saved Linear SVC confusion matrix. Confirm against a clean execution before final submission.}
-\end{figure}
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.82\textwidth]{ConfusionMatrixDecisionTree.png}
-\caption{Saved Decision Tree confusion matrix. Confirm against a clean execution before final submission.}
-\end{figure}
-
-\section{Unsupervised Learning}
-\subsection{Preparation and PCA}
-The unsupervised analysis is intended to use all tracks with valid feature and genre values, but not genre as an input. The notebook's clustering features correspond to the same 14 audio attributes; \texttt{track\_genre} is used only after fitting to describe and externally evaluate clusters. The features are standardized before PCA and K-Means, which is essential because duration and tempo have different units and ranges from bounded audio descriptors.
-
-The saved two-component PCA explains 21.20\% and 11.09\% of the variance, respectively, for 32.28\% in total. These are cached values and must be recalculated after deduplication. Thus a two-dimensional plot is a lossy view of the feature space. The saved visualization is described in the notebook as a dense central cloud with no three clearly isolated groups. This supports cautious visual interpretation: overlap in two dimensions is not proof that no structure exists in the full standardized feature space, and apparent separation in a projection would not itself establish natural genre boundaries.
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.84\textwidth]{PCARepresentationTracks.png}
-\caption{Saved two-component PCA projection. The figure is a projection of the data and must be regenerated with the final preprocessing state.}
-\end{figure}
-
-\subsection{Selecting the number of clusters}
-The notebook evaluates candidate values from \(k=2\) through \(k=15\), using inertia and silhouette score, and records \(k=3\) as the preferred value. The saved notebook text reports a maximum silhouette of approximately 0.2124 at \(k=3\), with limited separation. This is evidence for a candidate exploratory partition, not evidence that the data contain three sharply separated populations. The assignment also calls for considering the elbow, cluster sizes, profiles, visualization, and interpretability.
-
-\textbf{Critical reproducibility qualification.} The current saved K-Means sweep cell ends with \texttt{KeyboardInterrupt}; the plotted scores and \(k=3\) annotation are cached outputs from a previous execution. More importantly, the current dataset preparation removes duplicates and leaves 103,003 rows, but the saved cluster sizes are 10,049, 77,595, and 26,356, which sum to 114,000. These outputs therefore predate exact duplicate removal and cannot be reported as results for the current 103,003-row clustering input. The cluster silhouette, profiles, PCA cluster figure, genre cross-tabulation, ARI, and NMI must all be recomputed after a clean run. The saved values below are included only to document the existing notebook state.
-
-\begin{table}[H]
-\centering
-\caption{Existing cached clustering outputs (provisional; not current deduplicated results)}
-\label{tab:cached-clusters}
+\centering\small
+\caption{Effect of duplicate removal}\label{tab:dedup}
 \begin{tabular}{lrr}
 \toprule
-Cluster & Saved tracks & Share of saved 114,000\\
-\midrule
-0 & 10,049 & 8.81\%\\
-1 & 77,595 & 68.07\%\\
-2 & 26,356 & 23.12\%\\
-\midrule
-Total & 114,000 & 100.00\%\\
-\bottomrule
+Step & Rows & Removed\\\midrule
+Raw file & 114,000 & --\\
+After exact duplicates & 103,003 & 10,997\\
+After artist--title duplicates & 80,962 & 22,041\\\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Missing values, Boolean conversion and outliers}
+\texttt{explicit} (values \texttt{FALSO}/\texttt{VERDADEIRO}) was mapped to 0/1 with no missing values created; \texttt{mode} is already 0 (minor)/1 (major). Outliers were inspected with the 1.5$\times$IQR rule and box plots (Figure~\ref{fig:box}). \texttt{instrumentalness} (21\%), \texttt{speechiness} (12\%), \texttt{liveness} (8\%), \texttt{loudness} (5.6\%) and \texttt{duration\_ms} (4.7\%) have many flagged values, but these are skewed, bounded descriptors with genuine values. Some values look like ``not detected'' placeholders (1 track with duration 0, 124 with tempo 0, 129 with time signature 0, about 0.15\%) and 140 tracks exceed 15 minutes. \textbf{No row was removed}: the extremes are rare and mostly legitimate, and deleting them would remove minority styles; the scale-sensitive models standardise the features and the tree is insensitive to them.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\textwidth]{01_outlier_boxplots.png}
+\caption{Box plots of the continuous features after deduplication.}\label{fig:box}
+\end{figure}
+
+\subsection{Feature representation}
+Continuous features (\texttt{duration\_ms}, \texttt{danceability}, \texttt{energy}, \texttt{loudness}, \texttt{speechiness}, \texttt{acousticness}, \texttt{instrumentalness}, \texttt{liveness}, \texttt{valence}, \texttt{tempo}) are numeric; \texttt{explicit} and \texttt{mode} are binary. \texttt{key} (pitch class 0--11) and \texttt{time\_signature} (observed values 0, 1, 3, 4, 5; 89\% are 4/4) are nominal but enter the baseline as numbers, which imposes an artificial order and distance (key 11 is ``far'' from key 0 although they are neighbours). This is acceptable as a baseline and harmless for a tree, but questionable for linear models, so a one-hot alternative was tested (Section~\ref{sec:encoding}). The effect was within noise, so the numeric representation, which follows the brief's baseline, is used in all main results.
+
+\section{Genre Distribution}
+\textbf{Selection rule (fixed before any model was trained).} A fixed group of 15 genres with different musical profiles (rock/metal, electronic/dance, regional, acoustic/instrumental, mood labels): afrobeat, alt-rock, british, chicago-house, dubstep, grindcore, guitar, hardstyle, j-dance, pagode, piano, pop-film, psych-rock, sad and turkish. It is the first of eight candidate groups drawn up in advance and was never swapped after seeing results. All 114 genres have at least 100 tracks after deduplication (minimum 247), so every selected genre satisfies the minimum-size condition. The task comprises 11,747 tracks.
+
+\begin{table}[H]
+\centering\small
+\caption{Selected genres after deduplication}\label{tab:counts}
+\begin{tabular}{lrr|lrr}
+\toprule
+Genre & Tracks & \% & Genre & Tracks & \%\\\midrule
+grindcore & 974 & 8.29 & j-dance & 841 & 7.16\\
+chicago-house & 931 & 7.93 & pagode & 773 & 6.58\\
+afrobeat & 929 & 7.91 & pop-film & 766 & 6.52\\
+hardstyle & 926 & 7.88 & piano & 754 & 6.42\\
+guitar & 907 & 7.72 & sad & 739 & 6.29\\
+turkish & 904 & 7.70 & british & 691 & 5.88\\
+\multicolumn{3}{l|}{}& psych-rock & 668 & 5.69\\
+\multicolumn{3}{l|}{}& dubstep & 570 & 4.85\\
+\multicolumn{3}{l|}{}& alt-rock & 374 & 3.18\\\bottomrule
 \end{tabular}
 \end{table}
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.94\textwidth]{ElbowMethodAndSilhuetteScoreByNumberOfClusters.png}
-\caption{Cached inertia and silhouette curves for candidate \(k\) values. These plots precede the current deduplication and are shown for audit context only, not as final selection evidence.}
+\includegraphics[width=0.55\textwidth]{02_genre_distribution.png}
+\caption{Number of tracks per selected genre.}\label{fig:genres}
 \end{figure}
 
-\subsection{Profiles and genre comparison}
-In the cached cluster profile table, cluster 2 has the highest mean acousticness (0.7518) and instrumentalness (0.3080), and the lowest mean energy (0.2972). Cluster 0 has high explicitness (0.9655) and speechiness (0.2153); cluster 1 has high energy (0.7479) and danceability (0.5931). These differences suggest potentially interpretable acoustic tendencies, but the cluster sizes and profiles are from the non-deduplicated run and must not be treated as final descriptions.
+The smallest class is alt-rock (374, 3.18\%) and the largest grindcore (974, 8.29\%): a difference of 600 tracks, ratio 2.6. The classes are therefore \emph{not} perfectly balanced, and we set \texttt{class\_weight="balanced"} (rule: weight when the largest/smallest ratio exceeds 1.5). With uneven classes, accuracy is dominated by large classes, so macro F1 (equal weight per genre) is the main metric. Chance is about 6.7\% (uniform) and the majority class gives 8.3\% accuracy.
 
-The cached dominant genre proportions are low: comedy accounts for 9.06\% of cluster 0, forro for 1.26\% of cluster 1, and sleep for 3.68\% of cluster 2. The largest cluster contains many genres rather than one dominant label. This is consistent with the hypothesis that these features describe broad acoustic properties more directly than catalog genre categories. The cached external metrics are ARI \(=0.0049\) and NMI \(=0.0927\), indicating weak alignment between the old clusters and genre labels. They are post-hoc measures only and must be recalculated on the current cluster input before drawing a final conclusion.
+\section{Supervised Learning}
+\subsection{Protocol}
+Features: the 14 listed above. Split: \texttt{train\_test\_split(test\_size=0.20, random\_state=42, stratify=y)}, giving 9,397 training and 2,350 test tracks with identical class proportions (see notebook). Logistic Regression (\texttt{max\_iter=1000}) and Linear SVC use a \texttt{StandardScaler} inside a \texttt{Pipeline}, hence fitted on the training data only; the Decision Tree uses \texttt{max\_depth=5} without scaling. All use \texttt{random\_state=42} and \texttt{class\_weight="balanced"}; all are evaluated on the same test set. No hyper-parameters were tuned.
 
-\subsection{Standardized cluster profiles}
-The notebook includes a standardized cluster-profile heatmap and a table of original-unit means. In interpreting the original-unit table, duration should be converted from milliseconds to minutes, tempo is in beats per minute, and explicitness should be expressed as a percentage when it is binary. \texttt{key} is a nominal/cyclic pitch-class code, so its mean is not a musically meaningful summary; a key distribution is more informative. The heatmaps and corresponding numerical profiles in the existing output directory are cached and should be replaced after recomputation.
+\section{Classifier Evaluation}
+\subsection{Test-set results}
+\begin{table}[H]
+\centering\small
+\caption{Test-set metrics (n = 2,350)}\label{tab:models}
+\begin{tabular}{lrrrrrr}
+\toprule
+Model & Acc. & Bal. acc. & Macro prec. & Macro rec. & Macro F1 & Weighted F1\\\midrule
+Logistic Regression & 0.5285 & 0.5137 & 0.5030 & 0.5137 & \textbf{0.4998} & 0.5209\\
+Linear SVC & 0.5094 & 0.4869 & 0.4670 & 0.4869 & 0.4494 & 0.4719\\
+Decision Tree & 0.3523 & 0.3328 & 0.4216 & 0.3328 & 0.2947 & 0.3186\\\bottomrule
+\end{tabular}
+\end{table}
+Logistic Regression has the best macro F1 (0.4998), 0.050 above Linear SVC and 0.205 above the tree. To judge whether the differences are meaningful we ran 5-fold stratified cross-validation on the training set only: macro F1 0.4915 $\pm$ 0.0065 (LR), 0.4510 $\pm$ 0.0118 (SVC) and 0.2951 $\pm$ 0.0167 (DT). LR beats the SVC in all five folds, and the gap is several fold standard deviations wide, so LR $>$ SVC is a consistent but modest difference; both are far above the tree. These are descriptive comparisons on a single dataset; no significance test was applied.
+
+\subsection{Training versus test}
+\begin{table}[H]
+\centering\small
+\caption{Training and test performance}\label{tab:traintest}
+\begin{tabular}{lrrrrrr}
+\toprule
+Model & Acc. train & Acc. test & Gap & F1 train & F1 test & Gap\\\midrule
+Logistic Regression & 0.5322 & 0.5285 & $-$0.0037 & 0.5020 & 0.4998 & $-$0.0022\\
+Linear SVC & 0.5163 & 0.5094 & $-$0.0070 & 0.4552 & 0.4494 & $-$0.0058\\
+Decision Tree & 0.3605 & 0.3523 & $-$0.0082 & 0.3007 & 0.2947 & $-$0.0060\\\bottomrule
+\end{tabular}
+\end{table}
+Test scores are only 0.2--0.8 points below training scores, so there is no meaningful overfitting; the low scores reflect the limited information in the features (under-fitting), not memorisation.
+
+\subsection{Genre-level results and confusions}
+\begin{table}[H]
+\centering\small
+\caption{Per-genre test results, Logistic Regression (best model)}\label{tab:pergenre}
+\begin{tabular}{lrrrr|lrrrr}
+\toprule
+Genre & P & R & F1 & n & Genre & P & R & F1 & n\\\midrule
+grindcore & 0.91 & 0.92 & 0.92 & 195 & afrobeat & 0.45 & 0.33 & 0.38 & 186\\
+chicago-house & 0.74 & 0.82 & 0.78 & 186 & pop-film & 0.45 & 0.50 & 0.47 & 153\\
+pagode & 0.60 & 0.72 & 0.65 & 155 & dubstep & 0.39 & 0.47 & 0.43 & 114\\
+hardstyle & 0.63 & 0.65 & 0.64 & 185 & psych-rock & 0.32 & 0.32 & 0.32 & 134\\
+piano & 0.60 & 0.53 & 0.56 & 151 & british & 0.39 & 0.20 & 0.26 & 138\\
+sad & 0.49 & 0.64 & 0.56 & 148 & alt-rock & 0.19 & 0.40 & 0.25 & 75\\
+guitar & 0.55 & 0.55 & 0.55 & 181 & turkish & 0.31 & 0.17 & 0.22 & 181\\
+j-dance & 0.53 & 0.49 & 0.51 & 168 & & & & &\\\bottomrule
+\end{tabular}
+\end{table}
+\textbf{Easier genres.} Grindcore (F1 0.92), chicago-house (0.78), pagode (0.65) and hardstyle (0.64) are the easiest, followed by piano, sad and guitar. These sit at acoustic extremes: grindcore is very loud, energetic, non-acoustic and dark (lowest PC2 mean); chicago-house and hardstyle are fast, loud electronic styles; piano and guitar are the quietest, most acoustic genres (lowest PC1 means). \textbf{Harder genres.} Turkish (0.22), alt-rock (0.25), british (0.26) and psych-rock (0.32). Their low F1 is not a sample-size effect (turkish has 181 test tracks), except alt-rock, the smallest class (75 test tracks, precision 0.19 under balanced weights). These labels describe origin or scene rather than sound, and their tracks cover many styles. These acoustic explanations are hypotheses, not tested claims.
+
+\textbf{Confusions} (Figure~\ref{fig:cm}). Logistic Regression's most frequent errors (count, reverse direction in brackets): guitar$\to$piano 32 (23), hardstyle$\to$dubstep 28 (22), turkish$\to$sad 27 (12), j-dance$\to$sad 23 (14), turkish$\to$j-dance 22 (15). Linear SVC: turkish$\to$sad 37 (2), guitar$\to$piano 33 (21), afrobeat$\to$chicago-house 31 (3), j-dance$\to$sad 30 (18), dubstep$\to$hardstyle 28 (11). Guitar/piano and hardstyle/dubstep are confused in \emph{both} directions, consistent with two genres occupying one acoustic region (quiet acoustic; fast loud electronic). Turkish$\to$sad, afrobeat$\to$chicago-house and turkish$\to$j-dance are largely one-directional: diffuse genres leak into tighter neighbours that are rarely mistaken for them. The Decision Tree collapses: it predicts guitar 753 times (181 test tracks), never predicts afrobeat, pop-film or turkish, and almost never british or dubstep; its depth limit of 5 allows at most 32 leaves for 15 classes. Performance is therefore far from uniform across genres: F1 spans 0.92 to 0.22 for the best model.
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.92\textwidth]{K-MeansClusterPCASpace.png}
-\caption{Cached K-Means assignments projected onto PCA space. This uses the pre-deduplication clustering output and is not a final result.}
+\includegraphics[width=0.49\textwidth]{03_confusion_matrix_logistic_regression.png}\hfill
+\includegraphics[width=0.49\textwidth]{05_confusion_matrix_linear_svc.png}\\[2pt]
+\includegraphics[width=0.49\textwidth]{04_confusion_matrix_decision_tree.png}
+\caption{Test-set confusion matrices (rows: true genre, columns: predicted). Top left: Logistic Regression; top right: Linear SVC; bottom: Decision Tree.}\label{fig:cm}
+\end{figure}
+
+\subsection{Extension: categorical encoding of \texttt{key} and \texttt{time\_signature}}\label{sec:encoding}
+\begin{table}[H]
+\centering\small
+\caption{Macro F1 under alternative encodings (same split)}\label{tab:enc}
+\begin{tabular}{lrrrr}
+\toprule
+Model & Numeric & One-hot key & One-hot time sig. & Both\\\midrule
+Logistic Regression & 0.4998 & 0.5030 & 0.5014 & 0.5021\\
+Linear SVC & 0.4494 & 0.4538 & 0.4454 & 0.4580\\
+Decision Tree & 0.2947 & 0.2947 & 0.2947 & 0.2947\\\bottomrule
+\end{tabular}
+\end{table}
+One-hot encoding changes macro F1 by $-0.004$ to $+0.009$ for the linear models and by exactly 0 for the tree (same splits). These changes are smaller than the fold-to-fold standard deviation (0.007--0.012), so there is no evidence that either representation is better. Categorical encoding is conceptually more appropriate, but practically irrelevant here because both variables carry little genre information (near-zero PCA loadings, cluster $\eta^2<0.06$).
+
+\section{PCA and Unsupervised Learning}
+\subsection{Preparation and PCA}
+The clustering input is all 80,962 valid deduplicated tracks (no sampling), with the same 14 features; \texttt{track\_genre} is not an input to the scaler, PCA or K-Means. Standardisation (\texttt{StandardScaler}) is essential because features have very different units. PC1 and PC2 explain 21.4\% and 11.1\% of the variance (\textbf{32.5\% in total}); five components are needed for 58.6\%, eight for 77.7\% and ten for 89.3\%. PCA is used for visualisation only; K-Means is applied to the full standardised 14-D matrix because two components retain only a third of the variance.
+
+\textbf{Loadings.} PC1 is an energy/acoustic axis: \texttt{loudness} $+0.50$, \texttt{energy} $+0.49$, \texttt{acousticness} $-0.42$, \texttt{valence} $+0.29$, \texttt{instrumentalness} $-0.28$, \texttt{danceability} $+0.26$. PC2 is a mood/rhythm axis: \texttt{valence} $+0.40$, \texttt{danceability} $+0.40$, \texttt{duration\_ms} $-0.39$, \texttt{acousticness} $+0.35$, \texttt{instrumentalness} $-0.33$, \texttt{speechiness} $+0.29$. \texttt{key}, \texttt{mode}, \texttt{liveness} and \texttt{time\_signature} load near zero on both.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.55\textwidth]{06_pca_tracks.png}
+\caption{PCA representation of all tracks (no labels).}\label{fig:pca}
 \end{figure}
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.92\textwidth]{MeanFeatureValuesByCluster.png}
-\caption{Cached raw-scale cluster means. Feature scales differ, so this plot should be interpreted alongside standardized profiles; regenerate it after the clean run.}
+\includegraphics[width=\textwidth]{07_pca_by_genre.png}
+\caption{PCA of the 15 selected genres (left) and four contrasting genres (right). Labels are used only for colouring.}\label{fig:pcagenre}
 \end{figure}
+
+\textbf{Do the features separate the genres?} The unlabelled cloud is one dense continuous mass with a tail of acoustic/instrumental tracks to the left and a few extreme outliers; there are no isolated groups. Coloured by genre (Figure~\ref{fig:pcagenre}), only partial structure appears: piano (mean PC1 $-3.0$) and guitar ($-2.1$) lie to the left, hardstyle ($+1.4$) and j-dance ($+1.2$) to the right, grindcore low on PC2 ($-1.5$) and sad high ($+1.4$). But within-genre spreads (PC1 standard deviation 0.6--2.5) are as large as the distances between most centroids, and most genres overlap in the dense centre. The two components retain only 32.5\% of the variance, so the plot \emph{understates} separation, but the classifiers (Section~7) confirm substantial overlap in the full space. Genres are therefore not clearly separated.
+
+\subsection{Choosing $k$}
+We tested $k=2,\ldots,15$ (\texttt{n\_init=10}, \texttt{random\_state=42}). The silhouette score is computed on a fixed random sample of 20,000 tracks (same sample for every $k$, \texttt{random\_state=42}), because computing it on all tracks is quadratic in $n$; inertia uses all tracks.
+
+\begin{table}[H]
+\centering\small
+\caption{K-Means diagnostics (silhouette on a 20,000-track sample)}\label{tab:k}
+\begin{tabular}{rrrrr}
+\toprule
+$k$ & Inertia & Silhouette & Smallest cluster (\%) & Largest cluster (\%)\\\midrule
+2 & 970,052 & 0.195 & 25.0 & 75.0\\
+\textbf{3} & \textbf{880,856} & \textbf{0.211} & 9.0 & 67.5\\
+4 & 821,083 & 0.116 & 8.9 & 39.8\\
+7 & 698,305 & 0.136 & 1.2 & 32.2\\
+9 & 629,708 & 0.141 & 1.0 & 27.4\\
+10 & 609,695 & 0.127 & 1.2 & 18.9\\
+12 & 568,250 & 0.119 & 0.04 & 16.0\\
+15 & 535,245 & 0.115 & 0.05 & 11.6\\\bottomrule
+\end{tabular}
+\end{table}
+
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.92\textwidth]{StandardizedMeanFeatureValuesByCluster.png}
-\caption{Cached standardized cluster profiles. Values are provisional because the associated clusters were fit before exact duplicate removal.}
+\includegraphics[width=0.8\textwidth]{08_elbow_silhouette.png}
+\caption{Elbow method (left) and silhouette score (right).}\label{fig:elbow}
 \end{figure}
 
-\section{Discussion}
-The supervised results provide a qualified affirmative answer: selected audio features can predict some of the 15 genres better than chance, with Logistic Regression achieving a macro F1 of 0.4949 in the saved test output. Performance is not uniform across genres. The strong results for grindcore and chicago-house contrast with the poor recognition of british and turkish, demonstrating that an overall score hides substantial class-specific differences. The train--test results show only modest aggregate gaps, but do not establish robustness to other splits or datasets.
+\textbf{Selected $k=3$, using several criteria.} (i) \emph{Silhouette:} clear maximum at 0.211 ($k=2$: 0.195; all $k\ge4$: 0.11--0.14); the absolute value is low, indicating weakly separated clusters. (ii) \emph{Elbow:} inertia falls smoothly (the drop per added cluster is 9.2\%, 6.8\%, 5.5\%, 4.9\%\ldots), with no sharp elbow, so this criterion alone does not decide. (iii) \emph{Sizes:} from $k=7$ a cluster of about 1\% appears and from $k=12$ a cluster of 0.04\% ($\approx$30 tracks), i.e.\ outliers forming clusters; $k=3$ has three substantial clusters. (iv) \emph{Profiles:} $k=3$ yields three readable profiles; $k=2$ merges the explicit group into the main group, and $k=4$ splits the main group into two similar profiles (danceable vs.\ long and less acoustic) while the silhouette collapses to 0.116. (v) \emph{Visual inspection:} Figure~\ref{fig:clpca}. The choice is exploratory.
 
-The unsupervised evidence is less conclusive because the saved K-Means outputs are stale relative to current preprocessing. Even if the recorded silhouette and low ARI/NMI are reproduced, low label agreement would not necessarily mean clustering failure: genres can share acoustic characteristics, a genre can span several acoustic styles, and editorial genre labels may include cultural or contextual information absent from audio descriptors. Conversely, an interpretable acoustic profile does not make a cluster a genre. The assignment's central distinction is therefore important: acoustic similarity is narrower than complete genre identity.
+\section{Cluster Analysis}
+\subsection{Sizes and PCA view}
+Final K-Means ($k=3$, \texttt{n\_init=10}, \texttt{random\_state=42}) gives clusters of 7,252 (9.0\%), 19,065 (23.5\%) and 54,645 (67.5\%) tracks: \textbf{not balanced}. In PCA space (Figure~\ref{fig:clpca}) cluster 1 occupies the left (low PC1), while clusters 0 and 2 share the right and differ mainly on PC2 (cluster 0 higher). The cluster-1 boundary is the clearest; clusters 0 and 2 overlap strongly. In the full standardised space the mean distance to the centroid is 2.91 (cluster 2), 3.41 (cluster 1) and 3.63 (cluster 0): cluster 2 is the most compact and cluster 0 the most dispersed, which the 2-D plot (32.5\% of the variance) does not show.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.55\textwidth]{09_kmeans_pca.png}
+\caption{K-Means clusters ($k=3$) in PCA space.}\label{fig:clpca}
+\end{figure}
+
+\subsection{Cluster profiles}
+\begin{table}[H]
+\centering\small
+\caption{Mean feature values per cluster (original units)}\label{tab:profile}
+\begin{tabular}{lrrr}
+\toprule
+Feature & Cluster 0 & Cluster 1 & Cluster 2\\\midrule
+Tracks & 7,252 & 19,065 & 54,645\\
+\texttt{explicit} & \textbf{0.952} & 0.002 & 0.000\\
+\texttt{speechiness} & \textbf{0.250} & 0.054 & 0.080\\
+\texttt{danceability} & \textbf{0.621} & 0.452 & 0.589\\
+\texttt{energy} & 0.721 & \textbf{0.287} & \textbf{0.745}\\
+\texttt{loudness} (dB) & $-$6.94 & $-$14.92 & $-$6.60\\
+\texttt{acousticness} & 0.258 & \textbf{0.762} & 0.188\\
+\texttt{instrumentalness} & 0.055 & \textbf{0.356} & 0.142\\
+\texttt{liveness} & 0.270 & 0.179 & 0.227\\
+\texttt{valence} & 0.462 & 0.297 & 0.522\\
+\texttt{tempo} (BPM) & 120.8 & 109.5 & 126.8\\
+\texttt{duration} (min) & 3.42 & 3.67 & 3.98\\
+\texttt{mode} (major share) & 0.593 & 0.693 & 0.617\\
+\texttt{time\_signature} = 4 (share) & 0.866 & 0.717 & 0.947\\\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.48\textwidth]{10_mean_features_by_cluster.png}\hfill
+\includegraphics[width=0.48\textwidth]{11_standardized_profile_heatmap.png}
+\caption{Left: mean feature values by cluster in original units (\texttt{duration\_ms} dominates the colour scale, so this view cannot compare features). Right: standardised means (z-scores across the three clusters).}\label{fig:heat}
+\end{figure}
+
+\textbf{Distinguishing features.} The share of each feature's variance explained by the cluster ($\eta^2$) is: \texttt{explicit} 0.94, \texttt{energy} 0.56, \texttt{acousticness} 0.50, \texttt{loudness} 0.44, \texttt{speechiness} 0.20, \texttt{valence} 0.13, \texttt{danceability} 0.12, \texttt{instrumentalness} 0.09, \texttt{tempo} and \texttt{time\_signature} 0.06; \texttt{liveness}, \texttt{duration\_ms}, \texttt{mode} and \texttt{key} are $\le0.016$, so differences in them should not be interpreted. \textbf{Interpretation.} Cluster 1 has the most distinct profile (quiet, acoustic, instrumental, low valence, slow). Clusters 0 and 2 are similar in energy, loudness and tempo; they differ mainly in \texttt{explicit} and \texttt{speechiness} (cluster 0 is the speech-heavy, explicit group, with the shortest tracks). Cluster 2 is the energetic, less acoustic mainstream group.
+
+\subsection{Sensitivity to \texttt{explicit}}
+Cluster 0 is 95\% explicit and clusters 1 and 2 essentially 0\%, with $\eta^2=0.94$: the 0/2 split is almost the \texttt{explicit} flag itself, a content label, not an acoustic property. Re-running K-Means ($k=3$) without \texttt{explicit} gives a different partition (ARI against the original 0.35; sizes 28,083/35,860/17,019) and a much lower silhouette (0.111 against 0.211). A large part of the apparent cluster quality of $k=3$ therefore comes from one binary variable; without it the structure is much weaker, which agrees with the continuous PCA cloud.
+
+\section{Comparison Between Clusters and Genres}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{13_top_genres_by_cluster.png}
+\caption{Ten most common genres in each cluster (percentage of the cluster's tracks). The full genre-by-cluster heatmap is in the notebook (\texttt{Outputs/12\_genre\_share\_per\_cluster.png}).}\label{fig:topgenres}
+\end{figure}
+\textbf{Dominant genres.} None is dominant: \texttt{comedy} is 12.6\% of cluster 0, \texttt{sleep} 4.6\% of cluster 1 and \texttt{chicago-house} 1.7\% of cluster 2. Cluster 0 mixes comedy, emo, sad, j-dance, hardcore, funk and dancehall; cluster 1 gathers sleep, new-age, opera, romance, ambient, tango, guitar, study, disney and classical; cluster 2 is a mix of dance, metal and regional genres. \textbf{Acoustic patterns, not genres.} Cluster 1 is coherent as an \emph{acoustic} pattern (quiet, acoustic, instrumental styles from different families) and cluster 0 as a speech/explicit pattern; neither equals one genre. \textbf{Concentration.} 55 of the 114 genres have at least 80\% of their tracks in one cluster, almost always cluster 2, which holds 67.5\% of all tracks (trance, j-idol, forro, chicago-house, drum-and-bass $\ge97\%$; sleep 97\% in cluster 1), so this partly reflects cluster size. \textbf{Genres in several clusters.} 78 of 114 genres have $\ge10\%$ of their tracks in at least two clusters: sad (46/27/27\%), german (19/39/42\%), chill, british (51\% cluster 1, 46\% cluster 2), idm and cantopop. Among the selected genres, guitar and piano are 75\% and 73\% in cluster 1 but 25\% in cluster 2, and j-dance is 38\% in cluster 0 and 60\% in cluster 2. Likely reasons are within-genre variation (acoustic and electric tracks tagged british), similar acoustics across different genres, editorial labelling, and features that omit lyrics, instrumentation and culture.
+
+\textbf{External metrics.} ARI $=0.0061$ and NMI $=0.1023$: agreement with the 114 genres is near chance (ARI) and shares only about 10\% of the information. Three clusters cannot reproduce 114 labels (the entropy of 3 clusters is at most $\ln 3$), so as a reference K-Means with $k=114$ reaches only ARI 0.034 / NMI 0.214, and on the 15 selected genres alone with $k=15$ ARI 0.160 / NMI 0.277. Even with as many clusters as genres, these features recover genres poorly. A low ARI/NMI does not mean the clustering failed (cluster 1 is a coherent acoustic group); it means acoustic similarity and genre labels differ. The metrics were used only post hoc, never to choose $k$.
 
 \section{Limitations}
 \begin{itemize}
-    \item The dataset is a single modified public source. The local file's upstream revision and checksum are not documented.
-    \item Artist and track-title fields are absent. Exact duplicates are removed, but repeated recordings, alternate versions, and near duplicates cannot be checked.
-    \item The dataset's genre labels may be noisy, broad, or editorial; the 15-class supervised subset is not representative of all music.
-    \item Audio descriptors do not encode lyrics, cultural context, history, artist identity, or all production characteristics.
-    \item The current notebook does not show a documented outlier inspection/treatment.
-    \item The one-hot representation comparison is coded but has no saved results.
-    \item The PCA plot retains only 32.28\% of variance in two components.
-    \item The K-Means sweep was interrupted, and cached cluster results use 114,000 rows rather than the current 103,003. Thus the current clustering conclusion, including cluster profiles and external scores, is not reproducibly established.
-    \item No repeated validation, confidence intervals, or statistical significance tests were used for classifier comparisons.
+    \item \textbf{Duplicates and multi-label tracks.} 13,373 artist--title pairs appear under several genres; keeping one random label is arbitrary, makes genre counts uneven, and means labels are not mutually exclusive. Near-duplicates (remasters, live versions with different titles) are not detected.
+    \item \textbf{Class imbalance.} After deduplication the ratio largest/smallest is 2.6; \texttt{class\_weight="balanced"} helps recall of small classes (alt-rock) at the cost of precision, and interacts badly with the depth-5 tree.
+    \item \textbf{Limited genre coverage and label noise.} Only 15 of 114 genres, chosen by a fixed rule, not a representative sample of music; genre labels are partly editorial or geographic (british, turkish).
+    \item \textbf{Missing information.} The features do not encode lyrics, instrumentation/timbre detail, culture, history or production context; one data source; the course file is modified.
+    \item \textbf{Outliers and placeholders.} Values such as tempo~0 and time signature~0 (about 0.15\%) were retained.
+    \item \textbf{Models and validation.} No hyper-parameter tuning; one test split plus training-set cross-validation; no significance tests. The tree is deliberately shallow (depth 5, as specified).
+    \item \textbf{Clustering.} The silhouette is sampled (20,000 tracks); K-Means assumes compact, roughly spherical clusters; the 3-cluster structure depends heavily on \texttt{explicit}; PCA retains only 32.5\% of the variance; \texttt{key}/\texttt{time\_signature} means are not meaningful; only one algorithm was tried.
 \end{itemize}
 
-\section{Conclusions}
-For the saved supervised test run, Logistic Regression is the best of the required models, with macro F1 \(=0.4949\) and accuracy \(=0.5145\). This is moderate predictive performance, not clean separation of genres. Results vary substantially by class, and the small aggregate train--test gaps are encouraging but do not replace external validation.
-
-The notebook proposes three acoustic clusters and reports weak agreement with genre labels. However, because the saved clustering outputs are based on the 114,000-row pre-deduplication data and the current K-Means sweep was interrupted, these findings are provisional. A final conclusion about cluster structure, \(k\), profiles, sizes, and genre correspondence must wait until all unsupervised cells have been rerun on the deduplicated input. Overall, the evidence supports the view that audio features contain useful genre-related information but are not, on their own, a complete definition of music genre.
-
-\section{Reproducibility and Submission Checklist}
-\subsection{What is already present}
-\begin{itemize}
-    \item Python notebook with the prescribed supervised models and audio feature set.
-    \item Fixed seed \texttt{RANDOM\_STATE=42}, stratified 80/20 split, and K-Means \texttt{n\_init=10}.
-    \item Exact duplicate removal; Boolean conversion; missing-value check; class-count and class-proportion analysis.
-    \item Saved supervised metrics, class-level reports, confusion matrices, PCA and cluster-related figures.
-    \item Dataset source URL and notebook execution guidance.
-\end{itemize}
-
-\subsection{Required work before treating this report as final}
+\section{Answers to the Questions of the Brief}\label{sec:answers}
 \begin{enumerate}
-    \item Restart the notebook kernel and run all cells from the beginning with the current \texttt{spotify.csv}; check that the resulting supervised test set has 2,871 rows and the clustering input has 103,003 rows.
-    \item Resolve the K-Means sweep runtime. If silhouette scoring is sampled for feasibility, document the sample size, sampling method, and fixed seed, and use that same defined procedure when comparing all candidate \(k\) values.
-    \item Replace cached cluster sizes, profiles, visualizations, genre tables, ARI, and NMI with outputs from the clean run. Verify that cluster sizes sum to the current clustering row count.
-    \item Execute the numeric-versus-one-hot comparison and include its result table; add outlier inspection with documented decisions.
-    \item Save the software-version cell output and record the precise local dataset provenance (ideally a checksum).
-    \item Generate a PDF from this LaTeX source and review figure paths, pagination, and tables.     The current directory listing does not show a README, requirements file, presentation, or compiled report PDF; add the required deliverables if they are maintained elsewhere in the submission.
+    \item \textbf{Are the genres balanced?} Moderately. Sizes range from 374 (alt-rock, 3.18\%) to 974 (grindcore, 8.29\%), a difference of 600 (ratio 2.6); balanced class weights and macro F1 are used (Section~5).
+    \item \textbf{Best macro F1?} Logistic Regression (0.4998), then Linear SVC (0.4494) and Decision Tree (0.2947). LR beats SVC in all CV folds, so the difference is consistent but modest (Section~7.1).
+    \item \textbf{Easier genres?} Grindcore (F1 0.92), chicago-house (0.78), pagode (0.65), hardstyle (0.64): acoustic extremes (loud/non-acoustic, or quiet/acoustic). Hardest: turkish (0.22), alt-rock (0.25), british (0.26) (Table~\ref{tab:pergenre}).
+    \item \textbf{Most confused?} guitar$\leftrightarrow$piano and hardstyle$\leftrightarrow$dubstep (two-way), turkish$\to$sad/j-dance and afrobeat$\to$chicago-house (one-way) (Section~7.3).
+    \item \textbf{Do the features clearly separate the genres?} No: PCA shows one continuous cloud, genres overlap heavily, and two components explain 32.5\% of the variance (Section~8.1).
+    \item \textbf{Selected $k$?} $k=3$, based on silhouette, elbow (inconclusive), sizes, profiles and visualisation (Section~8.2).
+    \item \textbf{Interpretable clusters?} Partly: cluster 1 (acoustic, quiet, instrumental) is clear; clusters 0 and 2 are similar in energy and differ mainly through \texttt{explicit}/\texttt{speechiness} (Section~9.2).
+    \item \textbf{Do clusters match genres?} No: no dominant genre, ARI 0.006, NMI 0.102 (Section~10).
+    \item \textbf{Does a genre appear in several clusters?} Yes: 78 of 114 genres have $\ge10\%$ in two or more clusters, e.g.\ sad, german, british.
+    \item \textbf{Which features distinguish the clusters?} \texttt{explicit}, \texttt{energy}, \texttt{acousticness}, \texttt{loudness}, then \texttt{speechiness}; not \texttt{key}, \texttt{mode}, \texttt{duration}, \texttt{liveness}.
+    \item \textbf{Which dataset limitations matter?} See Section~11 (duplicates and multi-genre tracks, imbalance, limited genres, label noise, missing descriptors).
+    \item \textbf{Are acoustic features sufficient to define a genre?} No (Section~13).
 \end{enumerate}
 
-\subsection{Execution}
-The notebook is intended to run in the project's Python environment. Install the required Python packages (pandas, NumPy, Matplotlib, Seaborn, and scikit-learn), keep \texttt{spotify.csv} beside \texttt{main.ipynb} or update its path, select the project kernel, then choose \emph{Restart Kernel and Run All}. Confirm that the new metrics and figures correspond to the current deduplicated dataset before citing them.
+\section{Conclusions}
+Acoustic features carry real genre information: the best classifier reaches macro F1 $\approx0.50$ against about 0.07 by chance, with some genres (grindcore, chicago-house) recognised well. But performance is very uneven (F1 0.92 down to 0.22), errors are systematic (guitar/piano, hardstyle/dubstep, diffuse genres such as turkish and british), and cross-validation shows the model ranking LR $>$ SVC $\gg$ tree is stable. Unsupervised, the data form a continuous cloud rather than clear groups; $k=3$ is the best of a weak set of options, yields unbalanced clusters, and is largely driven by the \texttt{explicit} flag; the only coherent acoustic group is the quiet/acoustic/instrumental cluster. No cluster corresponds to a genre and ARI/NMI are very low, even with $k$ equal to the number of genres. Acoustic similarity is therefore a useful but incomplete description of music; genre also depends on lyrics, culture, instrumentation and editorial choices that these 14 features do not capture.
 
-Compile this report from the Evaluation directory with a LaTeX distribution installed:
-\begin{verbatim}
-pdflatex -interaction=nonstopmode final-report.tex
-pdflatex -interaction=nonstopmode final-report.tex
-\end{verbatim}
-The second compilation updates the table of contents. Figures are referenced from the relative \texttt{Outputs/} directory; regenerate them from the clean notebook execution before using them as final evidence.
+\section{Reproducibility}
+\textbf{Files.} \texttt{main.ipynb} (executable notebook with all code and outputs), \texttt{README.md}, \texttt{requirements.txt}, \texttt{Outputs/} (figures 01--13 generated by the notebook), \texttt{spotify.csv} and \texttt{original.csv}. \textbf{Run:} \texttt{pip install -r requirements.txt}; keep both CSVs beside the notebook; \emph{Restart Kernel and Run All} (about two minutes), which regenerates all tables and figures used in this report. \textbf{Seeds:} \texttt{random\_state=42} for the shuffle before deduplication, the split, the classifiers, PCA, all K-Means runs (\texttt{n\_init=10}) and the sampled silhouette. \textbf{Software (this run):} Python 3.13, pandas 3.0.5, NumPy 2.5.3, scikit-learn 1.10.0, Matplotlib 3.11.2, seaborn 0.13.2. Compile the report with \texttt{pdflatex final-report.tex} twice.
 
 \section*{References}
 \addcontentsline{toc}{section}{References}
 \begin{enumerate}
     \item Maharshi Pandya, \emph{Spotify Tracks Dataset}, Kaggle. \url{https://www.kaggle.com/datasets/maharshipandya/-spotify-tracks-dataset}.
-    \item Scikit-learn documentation, \emph{StandardScaler}. \url{https://scikit-learn.org/stable/modules/generated/sklearn.preprocessing.StandardScaler.html}.
-    \item Project specification, \emph{Music Analysis with Supervised and Unsupervised Learning}, supplied course PDF.
+    \item Pedregosa et al., Scikit-learn: Machine Learning in Python, \emph{JMLR} 12, 2011.
+    \item Project specification, \emph{Music Analysis with Supervised and Unsupervised Learning}, course PDF.
 \end{enumerate}
 
 \end{document}
