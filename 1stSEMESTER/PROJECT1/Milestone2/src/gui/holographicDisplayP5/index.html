@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="pt">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Visualização holográfica das médias PISA de Portugal e da OCDE, criada com P5.js."
+    />
+    <title>Holographic Display - P5.js</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <dialog id="voice-dialog" aria-labelledby="voice-title">
+      <section class="voice-panel">
+        <header class="voice-header">
+          <div>
+            <p class="eyebrow">HOLOGRAPHIC INTERFACE</p>
+            <h1 id="voice-title">Narrar os dados</h1>
+          </div>
+          <button id="close-voice" class="icon-button" type="button" aria-label="Fechar">
+            ×
+          </button>
+        </header>
+        <label for="speech-text">Texto a sintetizar</label>
+        <textarea id="speech-text" maxlength="500" rows="4">Olá. Vou ajudar-te a explorar a comparação entre Portugal e a OCDE.</textarea>
+        <div class="voice-options">
+          <label for="voice-select">Voz</label>
+          <select id="voice-select" aria-label="Voz de síntese"></select>
+        </div>
+        <p id="speech-status" role="status" aria-live="polite">
+          A voz depende das vozes instaladas no navegador.
+        </p>
+        <div class="voice-actions">
+          <button id="speak-button" class="primary-button" type="button">▶ FALAR</button>
+          <button id="stop-button" type="button" disabled>■ PARAR</button>
+        </div>
+      </section>
+    </dialog>
+    <script src="https://cdn.jsdelivr.net/npm/p5@1.11.11/lib/p5.min.js"></script>
+    <script src="sketch.js"></script>
+  </body>
+</html>
